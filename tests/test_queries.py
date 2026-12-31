@@ -271,6 +271,30 @@ def test_max_does_not_hide_rows_that_a_join_left_out(shop):
         assert one(shop, sql).status == "ok"
 
 
+def test_distinct_lists_do_not_hide_rows_a_join_left_out(shop):
+    """COLLECT_SET and friends pick each value once, like MIN and MAX."""
+    texts = lambda r: " ".join(f.text for f in r.findings)
+    join = "FROM orders o JOIN payments p ON p.order_id = o.order_id"
+    for sql, dialect in (
+        (f"SELECT COLLECT_SET(o.customer_id) {join}", "spark"),
+        (f"SELECT ARRAY_AGG(DISTINCT o.customer_id) {join}", "duckdb"),
+        (f"SELECT ARRAY_AGG(DISTINCT o.customer_id ORDER BY o.customer_id) {join}", "duckdb"),
+        (f"SELECT STRING_AGG(DISTINCT o.status, ', ') {join}", "duckdb"),
+        (f"SELECT APPROX_COUNT_DISTINCT(o.customer_id) {join}", "duckdb"),
+    ):
+        r = one(shop, sql, dialect)
+        assert r.status == "info", sql
+        assert "Repeated rows cannot change this." in texts(r)
+        assert "1 row from orders has no match in payments" in texts(r)
+    assert one(shop, "SELECT ARRAY_AGG(DISTINCT customer_id) FROM orders").status == "ok"
+    for sql, dialect in (
+        (f"SELECT COLLECT_LIST(o.customer_id) {join}", "spark"),
+        (f"SELECT ARRAY_AGG(o.customer_id) {join}", "duckdb"),
+        (f"SELECT STRING_AGG(o.status, ', ') {join}", "duckdb"),
+    ):
+        assert one(shop, sql, dialect).status == "unknown", sql
+
+
 def test_average_of_distinct_values(shop):
     """100, 50, 70 and 50: DISTINCT averages three values, not four rows."""
     r = one(shop, "SELECT AVG(DISTINCT total) FROM orders")
